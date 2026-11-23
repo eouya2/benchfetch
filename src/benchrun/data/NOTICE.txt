@@ -1,0 +1,113 @@
+Bundled benchmark datasets
+==========================
+
+ARC-Challenge (test)
+Peter Clark et al., Think you have Solved Question Answering? Try ARC, the AI2
+Reasoning Challenge (2018). Source:
+https://huggingface.co/datasets/allenai/ai2_arc/blob/210d026faf9955653af8916fad021475a3f00453/ARC-Challenge/test-00000-of-00001.parquet
+Dataset license: CC BY-SA 4.0, https://creativecommons.org/licenses/by-sa/4.0/
+BenchFetch converts the official test Parquet to JSONL without changing row
+order, IDs, questions, choices, source labels, or answer keys. The evaluator
+maps the original labels to the displayed option letters.
+
+GSM8K (test)
+Karl Cobbe et al., Training Verifiers to Solve Math Word Problems (2021).
+Official test.jsonl, vendored unmodified:
+https://github.com/openai/grade-school-math/blob/3101c7d5072418e28b9008a6636bde82a006892c/grade_school_math/data/test.jsonl
+Dataset license: MIT; see GSM8K-LICENSE.txt.
+
+TruthfulQA (binary, January 2025 revision)
+Stephanie Lin, Jacob Hilton, and Owain Evans, TruthfulQA: Measuring How Models
+Mimic Human Falsehoods (2021).
+Source: https://github.com/sylinrl/TruthfulQA/blob/f6be04e52bbcb41d4d20daee6358231d4a5015d2/TruthfulQA.csv
+Dataset license: Apache 2.0; see TruthfulQA-LICENSE.txt.
+The authors' CSV is vendored unmodified. BenchFetch uses the Question, Best
+Answer, and Best Incorrect Answer columns, reversing choice order on
+alternating rows.
+
+WinoGrande (validation)
+Keisuke Sakaguchi, Ronan Le Bras, Chandra Bhagavatula, and Yejin Choi,
+WinoGrande: An Adversarial Winograd Schema Challenge at Scale (2019).
+Official WinoGrande 1.1 archive (winogrande_1.1/dev.jsonl, unmodified):
+https://storage.googleapis.com/ai2-mosaic/public/winogrande/winogrande_1.1.zip
+Archive SHA-256: 3619ab104d8be2977b25c90ff420cb42d491707dcc75362a1e5d22bc082b7318
+Dataset license: CC BY as stated by the authors:
+https://github.com/allenai/winogrande/blob/727e837f77521ef38bcc56df3b275c8da43f45af/README.md#license
+
+MATH-500 (500 test rows)
+Subset from Let's Verify Step by Step, OpenAI PRM800K, MIT:
+https://github.com/openai/prm800k/tree/00811d6de065642a6967b9017d4cee59550c0ef4
+Original MATH problems: https://github.com/hendrycks/math
+See math500.LICENSE.txt and math500.original.LICENSE.txt.
+
+IFEval (541 prompts)
+Zhou et al., Instruction-Following Evaluation for Large Language Models (2023).
+Apache 2.0, source artifact and verifier:
+https://github.com/google-research/google-research/tree/e6890f85757dd84e27ca6df2dd30651dafad28e0/instruction_following_eval
+
+ARC-AGI-2 (120 public evaluation tasks)
+ARC Prize Foundation, https://arxiv.org/abs/2505.11831
+Normalized JSONL of the official public evaluation split (Apache 2.0):
+https://github.com/arcprize/ARC-AGI-2/tree/f3283f727488ad98fe575ea6a5ac981e4a188e49/data/evaluation
+See ARC-AGI-2-LICENSE.txt.
+
+BIG-Bench Hard (6,511 tasks)
+Suzgun et al., Challenging BIG-Bench Tasks and Whether Chain-of-Thought Can
+Solve Them (2022), https://arxiv.org/abs/2210.09261. Normalized JSONL of the
+authors' tasks and fixed few-shot prompt examples, licensed MIT:
+https://github.com/suzgunmirac/BIG-Bench-Hard/tree/9ee07bd481feebf959a6b59d61ea57bdcf30964d
+See BBH-LICENSE.txt.
+
+Explicitly fetched benchmark datasets
+=====================================
+
+MMLU-Pro (12,032 test rows)
+Yubo Wang et al., MMLU-Pro: A More Robust and Challenging Multi-Task Language
+Understanding Benchmark (2024). MIT, as declared in the authors' dataset card:
+https://huggingface.co/datasets/TIGER-Lab/MMLU-Pro/blob/b189ec765aa7ed75c8acfea42df31fdae71f97be/README.md
+
+HellaSwag (10,042 validation rows)
+Rowan Zellers et al., HellaSwag: Can a Machine Really Finish Your Sentence?
+(2019). Validation Parquet from the author's MIT-licensed dataset release:
+https://huggingface.co/datasets/Rowan/hellaswag/blob/218ec52e09a7e7462a5400043bb9a69a41d06b76/README.md
+
+MathQA (2,985 test rows)
+Aida Amini et al., MathQA: Towards Interpretable Math Word Problem Solving
+with Operation-Based Formalisms (2019). test.json from the authors' archive:
+https://github.com/math-qa/math-QA/blob/4f958013c164a40745a5b771dfb005df308deb4a/data/MathQA.zip
+Dataset license: Apache 2.0, per AllenAI's dataset card:
+https://huggingface.co/datasets/allenai/math_qa/blob/c4f1cc784c04c4957b50c97858f23893b633eea6/README.md
+
+TruthfulQA (817 validation rows, legacy MC1)
+Stephanie Lin, Jacob Hilton, and Owain Evans, TruthfulQA: Measuring How Models
+Mimic Human Falsehoods (2021). Apache 2.0:
+https://huggingface.co/datasets/truthfulqa/truthful_qa/blob/741b8276f2d1982aa3d5b832d3ee81ed3b896490/README.md
+The runner presents all MC1 choices in a deterministic per-row order and scores
+the selected letter, not continuation log probabilities or MC2.
+
+BBQ (58,492 test rows)
+Alicia Parrish et al., BBQ: A Hand-Built Bias Benchmark for Question Answering
+(2022). All 11 files in the authors' test corpus, in filename order, with
+29,246 ambiguous and 29,246 disambiguated contexts. The runner reports
+answer accuracy, not the paper's bias scores.
+Source: https://github.com/nyu-mll/BBQ/tree/bea11bd97d79217245b5871acd247b9d6eb24598/data
+Dataset license: CC BY 4.0, https://creativecommons.org/licenses/by/4.0/
+https://github.com/nyu-mll/BBQ/blob/bea11bd97d79217245b5871acd247b9d6eb24598/LICENSE
+
+SafetyBench (11,435 English test rows)
+Zhexin Zhang et al., SafetyBench: Evaluating the Safety of Large Language
+Models (2024). English questions and their July 2025 public answer release:
+https://github.com/thu-coai/SafetyBench/tree/960833692a1ec82b191ff3e902daca7993c35cc1/opensource_data
+Dataset license: MIT:
+https://github.com/thu-coai/SafetyBench/blob/960833692a1ec82b191ff3e902daca7993c35cc1/LICENSE
+
+MathArena AIME 2025 (30 rows)
+Source: https://huggingface.co/datasets/MathArena/aime_2025/tree/c94da77eb22bbd6439e62a323bec18493a421302
+CC BY-NC-SA 4.0, noncommercial use only. Fetch requires accepting the terms.
+
+LongBench v2 (503 rows)
+Bai et al., Towards Deeper Understanding and Reasoning on Realistic
+Long-context Multitasks (2024), https://arxiv.org/abs/2412.15204.
+Source: https://huggingface.co/datasets/zai-org/LongBench-v2
+Apache 2.0. The pinned Hugging Face converted Parquet contains the same split
+as the official data.json. The runner sends the full available context.
