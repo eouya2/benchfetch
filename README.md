@@ -1,6 +1,6 @@
 # BenchFetch
 
-BenchFetch provides the `benchrun` command for resumable text benchmarks on macOS and Linux with Python 3.11+. It connects to an existing [OpenAI-compatible Chat Completions](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create) endpoint or starts a local model server for you. It does not execute model-generated code or require a web UI.
+BenchFetch provides the `benchrun` command for resumable LLM evaluations on macOS and Linux with Python 3.11+. Text benchmarks connect to an [OpenAI-compatible Chat Completions](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create) endpoint or start a local model server. Code and repository benchmarks are opt-in, use separate execution environments, and are never installed by running a text benchmark.
 
 ## Install and run
 
@@ -103,6 +103,9 @@ benchrun cache clear --model your-model --yes
 | `kmmlu` | Import a local JSONL test export with `question`, four `choices`, one-based `answer`, and `subject`. |
 | `gpqa_diamond` | Import the official `gpqa_diamond.csv` after accepting upstream access terms. |
 | `ifbench` | Official pinned Ai2 package and loose prompt-level checkers, no model judge. |
+| `supergpqa` | Graduate-level multiple choice across 285 disciplines; fetch the [upstream JSONL](https://huggingface.co/datasets/m-a-p/SuperGPQA) (24 MB). |
+| `hmmt_nov_2025` | [MathArena HMMT November 2025](https://huggingface.co/datasets/MathArena/hmmt_nov_2025), 30 problems. Explicit noncommercial terms; use the `[datasets,math]` extras. |
+| `aa_omniscience_public` | [AA-Omniscience Public v1.1](https://huggingface.co/datasets/ArtificialAnalysis/AA-Omniscience-Public-v1.1), 300 questions. Requires a separate judge endpoint/model. Not the full private evaluation. |
 
 ```sh
 uv pip install -e '.[datasets]'
@@ -126,6 +129,25 @@ python -m nltk.downloader -d .venv/nltk_data \
 Fetching is explicit and checksum-verified. Running a benchmark never downloads question data. `benchrun benchmarks --json` lists availability, revisions, source URLs, and licenses in addition to sizes. MATH-500 and IFEval include the questions in the wheel; their offline graders still need the extras above. Different prompts, sampling, or graders can change scores: compare runs with the same protocol.
 
 BenchFetch 0.3.1 ships ARC-Challenge, GSM8K, binary TruthfulQA, and WinoGrande directly from their authors' releases. See [data notices](src/benchrun/data/NOTICE.txt) for exact sources and licenses. Six multiple-choice prompt templates changed; compare those scores and token counts only within the same prompt revision. Resuming a saved run still uses its original prompts.
+
+### Graduate reasoning, competition math and factual recall
+
+```sh
+uv pip install -e '.[datasets,math]'
+benchrun datasets fetch supergpqa
+benchrun datasets fetch hmmt_nov_2025 --accept-terms
+benchrun run --model-path /models/qwen-mlx --bench supergpqa,hmmt_nov_2025 --samples 5
+
+benchrun datasets fetch aa_omniscience_public
+benchrun run --base-url "$MODEL_URL" --model "$MODEL_ID" \
+  --bench aa_omniscience_public --samples 5 \
+  --judge-base-url "$JUDGE_URL" --judge-model "$JUDGE_ID" --judge-api-key-env JUDGE_API_KEY
+```
+
+The judge receives each question, reference answer and candidate response. Omit `--judge-api-key-env` for a local, unauthenticated judge. The public AA index rewards correct answers (+1), penalizes incorrect answers (−1) and gives zero for partial answers and abstentions. The upstream grader is GPT-5.6 Luna at medium reasoning effort. A local replacement is useful for comparing your own runs, not for claiming the official score. Record the judge identity alongside the result.
+For a non-reasoning local judge that rejects `reasoning_effort`, add `--judge-omit-effort` at run creation. This choice is saved with the judge identity and is not the reference setting.
+
+SuperGPQA JSON reports distinguish per-question accuracy from `macro_accuracy`: the mean of group accuracies at each discipline, field and subfield level. A sample run covers only the groups represented by its completed questions.
 
 ### Use a file already on disk
 
@@ -152,6 +174,45 @@ benchrun run --model-path /models/qwen-mlx --bench local:mine \
 ```
 
 Registered local datasets appear in `benchrun benchmarks`. Each run freezes the chosen prompts and answers, so resume works even if the input file was moved or removed.
+
+## Optional code evaluation
+
+These are different from text `run` jobs. Keep the model on the host (or use an existing HTTP endpoint); run generated programs and repository tests in disposable Linux containers. Use a dedicated Docker daemon without shared home directories. On Apple Silicon, for example:
+
+```sh
+colima start benchfetch --activate=false --template=false --mount none --ssh-config=false \
+  --cpus 4 --memory 12 --disk 96 --vm-type vz --vz-rosetta --runtime docker
+export DOCKER_CONTEXT=colima-benchfetch
+```
+
+**LiveCodeBench** is opt-in. Preparing the sandbox pulls its pinned Python image but no problems. Fetching `delta6` downloads only the 175 additions (~134 MB); `release_v6` fetches all six shards (1,055 problems, ~4.49 GB). Do not compare a delta score with the cumulative release.
+
+```sh
+benchrun lcb list
+benchrun lcb prepare
+benchrun datasets fetch lcb:delta6
+benchrun lcb run delta6 --base-url "$MODEL_URL" --model "$MODEL_ID" --limit 1
+benchrun lcb resume RUN_ID
+benchrun lcb status RUN_ID
+```
+
+**Repository repair** uses separate agent workspaces and clean verifier containers with no model credentials in the task container. Fetching task metadata doesn't pull hundreds of task images. Allow gigabytes per distinct image, choose a single task before a full run, and retain its job name for resume. The Mac can serve the model natively; repository images run as Linux/amd64.
+
+```sh
+uv pip install -e '.[swe,datasets]'
+benchrun swe fetch verified
+benchrun swe select verified
+benchrun swe run verified --id astropy__astropy-12907 \
+  --base-url "$MODEL_URL" --model "$MODEL_ID" --job astropy-smoke
+# Or start a local backend directly:
+benchrun swe run verified --id astropy__astropy-12907 --model-path /models/qwen-mlx
+```
+
+Other pack IDs: `pro-v2` (642), `pro-v2-hard` (51 of the same 642), `deepswe-1.1` (113). See [SWE-bench Verified](https://www.swebench.com/), [Scale Pro V2](https://github.com/scaleapi/SWE-bench_Pro-os/tree/v2.0.0/v2), [DeepSWE](https://github.com/datacurve-ai/deep-swe) and [LiveCodeBench](https://github.com/LiveCodeBench/LiveCodeBench) for upstream protocols. Local-run scores depend on agent, model, resources, tool access and scorer; they are not official leaderboard submissions.
+
+Repeat `swe run` with the same selection, model, flags and `--job` to resume. Under `$BENCHRUN_HOME/swe-jobs/JOB` (or the default state directory), completed `score.json` files are reused; a committed `model.patch` can be graded without generating it again. Interruption before that patch is saved restarts the affected agent task, not the whole selection.
+
+Both agent and verifier run offline here. Some upstream Pro verifiers fetch missing dependencies; those need a provisioned environment and are not guaranteed to run offline. This is not Scale's Modal locked-protocol leaderboard or Datacurve's Pier/Modal leaderboard. Pro full and Hard share a single ~16.3 MB task download. The 96 GiB example VM is for subsets, **not** the complete Pro image cache. Stopping `colima stop benchfetch` preserves images for the next run.
 
 ## Test
 

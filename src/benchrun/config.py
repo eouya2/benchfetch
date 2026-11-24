@@ -18,6 +18,17 @@ def state_home(path: str | None) -> Path:
     return (xdg / "benchrun").resolve()
 
 
+def read_api_key(name: str | None) -> str | None:
+    if name is None:
+        return None
+    value = os.environ.get(name)
+    if not value:
+        raise ValueError(f"environment variable {name} is unset or empty")
+    if not value.isascii() or any(not 33 <= ord(char) <= 126 for char in value):
+        raise ValueError(f"environment variable {name} is not a valid bearer token")
+    return value
+
+
 @dataclass(frozen=True, slots=True)
 class RunConfig:
     base_url: str | None
@@ -39,16 +50,13 @@ class RunConfig:
     backend: str | None = None
     model_fingerprint: str | None = None
     startup_timeout: float = 300.0
+    judge_base_url: str | None = None
+    judge_model: str | None = None
+    judge_api_key_env: str | None = None
+    judge_send_effort: bool = True
 
     def api_key(self) -> str | None:
-        if self.api_key_env is None:
-            return None
-        value = os.environ.get(self.api_key_env)
-        if not value:
-            raise ValueError(f"environment variable {self.api_key_env} is unset or empty")
-        if not value.isascii() or any(not 33 <= ord(char) <= 126 for char in value):
-            raise ValueError(f"environment variable {self.api_key_env} is not a valid bearer token")
-        return value
+        return read_api_key(self.api_key_env)
 
     def payload(self, item: Item, benchmark_max_tokens: int | None) -> dict[str, Any]:
         body: dict[str, Any] = {

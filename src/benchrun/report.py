@@ -11,6 +11,7 @@ from typing import Any
 
 from .benchmarks import grader_revision, score
 from .domain import Generation, Item
+from .omniscience import BENCHMARK as OMNISCIENCE
 from .runs import RunStore
 
 
@@ -68,6 +69,8 @@ class _Stats:
             "completion_pct": 100 * done / self.planned if self.planned else 0,
             "correct": correct,
             "incorrect": self.verdicts["incorrect"],
+            "partial_answer": self.verdicts["partial_answer"],
+            "not_attempted": self.verdicts["not_attempted"],
             "invalid": invalid,
             "accuracy_strict": correct / done if done else None,
             "accuracy_valid": correct / valid if valid else None,
@@ -88,7 +91,7 @@ def _rescore_rows(store: RunStore) -> Iterator[tuple[dict[str, Any], dict[str, A
         if row["verdict"] is None:
             continue
         generation = row["generation"]
-        if generation is not None:
+        if generation is not None and row["target"]["kind"] != "omniscience":
             item = Item(row["item_id"], row["prompt"], row["target"], row["category"])
             scored = score(item, Generation(**generation))
             row["verdict"], row["reason"] = scored.verdict, scored.reason
@@ -99,6 +102,9 @@ def summarize(store: RunStore, *, rescore: bool = False) -> dict[str, Any]:
     benches = store.benchmarks()
     stats = {name: _Stats(total) for name, (total, _) in store.counts().items()}
     total = _Stats(sum(stat.planned for stat in stats.values()))
+    groups: dict[str, dict[tuple[str, ...], list[int]]] = {
+        level: {} for level in ("discipline", "field", "subfield")
+    }
     rows = _rescore_rows(store) if rescore else (
         (row, json.loads(row["generation"]) if row["generation"] is not None else None)
         for row in store.scored_rows()
@@ -106,13 +112,44 @@ def summarize(store: RunStore, *, rescore: bool = False) -> dict[str, Any]:
     for row, generation in rows:
         stats[row["bench"]].record(row, generation)
         total.record(row, generation)
+        if row["bench"] == "supergpqa":
+            target = row["target"] if rescore else json.loads(row["supergpqa_target"])
+            meta = target["metadata"]
+            path = ()
+            for level, buckets in groups.items():
+                path += (meta[level],)
+                counts = buckets.setdefault(path, [0, 0])
+                counts[0] += row["verdict"] == "correct"
+                counts[1] += 1
     result = {
         "run": store.metadata(),
         "scoring": "regraded" if rescore else "recorded",
         "overall": total.result(),
         "benchmarks": [asdict(bench) | stats[bench.name].result() for bench in benches],
     }
-    if rescore:
-        for bench_row in result["benchmarks"]:
+    for bench_row in result["benchmarks"]:
+        if bench_row["name"] == "supergpqa":
+            bench_row["macro_accuracy"] = {
+                level: {"groups": len(buckets), "accuracy": (
+                    sum(right / total for right, total in buckets.values()) / len(buckets)
+                    if buckets else None
+                )} for level, buckets in groups.items()
+            }
+        if bench_row["name"] == OMNISCIENCE:
+            counts = {k: bench_row[k] for k in (
+                "correct", "incorrect", "partial_answer", "not_attempted", "invalid",
+            )}
+            graded = bench_row["completed"] - counts["invalid"]
+            index = 100 * (counts["correct"] - counts["incorrect"]) / graded if graded else None
+            # An invalid or pending call has no public rubric category. Don't
+            # silently score it as an abstention or publish an incomplete index.
+            bench_row["omniscience"] = {
+                **counts, "graded": graded, "index_on_graded": index,
+                "index": index if graded == bench_row["planned"] else None,
+            }
+            if rescore:
+                bench_row["scoring"] = "recorded"
+                result["scoring"] = "recorded" if len(benches) == 1 else "mixed"
+        elif rescore:
             bench_row["regraded_with"] = grader_revision(bench_row["name"])
     return result

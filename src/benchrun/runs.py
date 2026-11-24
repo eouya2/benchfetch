@@ -19,9 +19,10 @@ from typing import Any
 from . import __version__
 from .config import RunConfig
 from .domain import BenchmarkPlan, Generation, Item, Score, canonical_json
+from .omniscience import BENCHMARK as OMNISCIENCE, validate_judge
 
 _RUN_ID = re.compile(r"[0-9a-f]{32}")
-_SCHEMA_VERSION = 3
+_SCHEMA_VERSION = 4
 _SCHEMA = """
 CREATE TABLE run (
     run_id TEXT PRIMARY KEY,
@@ -51,7 +52,8 @@ CREATE TABLE items (
     generation TEXT,
     cache_hit INTEGER NOT NULL DEFAULT 0,
     attempts INTEGER NOT NULL DEFAULT 0,
-    verdict TEXT CHECK (verdict IN ('correct', 'incorrect', 'invalid')),
+    judge_generation TEXT,
+    verdict TEXT CHECK (verdict IN ('correct', 'incorrect', 'partial_answer', 'not_attempted', 'invalid')),
     reason TEXT,
     prediction TEXT,
     error TEXT,
@@ -130,6 +132,7 @@ def create_run(home: Path, config: RunConfig, plans: list[BenchmarkPlan]) -> str
     """Publish a run directory only after its entire plan is committed."""
     if not plans or any(not plan.items for plan in plans):
         raise ValueError("a run must plan at least one item for each selected benchmark")
+    validate_judge(config, required=any(plan.name == OMNISCIENCE for plan in plans))
     run_id = uuid.uuid4().hex
     root = home / "runs"
     root.mkdir(parents=True, mode=0o700, exist_ok=True)
@@ -218,16 +221,24 @@ class RunStore:
 
     def save_score(
         self, ordinal: int, score: Score, *, error: str | None = None, attempts: int | None = None,
+        judge_generation: Generation | None = None,
     ) -> None:
+        # Previous checkpoint schemas have no judge_generation column. Their
+        # deterministic scores use the original update, with no migration needed.
+        judge_set = ", judge_generation = ?" if judge_generation is not None else ""
+        params = [score.verdict, score.reason, score.prediction, error, attempts]
+        if judge_generation is not None:
+            params.append(canonical_json(asdict(judge_generation)))
         with self._db:
-            updated = self._db.execute("""UPDATE items SET verdict = ?, reason = ?, prediction = ?,
-                error = ?, attempts = COALESCE(?, attempts) WHERE ordinal = ? AND verdict IS NULL
-            """, (score.verdict, score.reason, score.prediction, error, attempts, ordinal)).rowcount
+            updated = self._db.execute(f"""UPDATE items SET verdict = ?, reason = ?, prediction = ?,
+                error = ?, attempts = COALESCE(?, attempts){judge_set} WHERE ordinal = ? AND verdict IS NULL
+            """, (*params, ordinal)).rowcount
             if updated != 1:
                 raise RuntimeError(f"score for item {ordinal} was already committed")
 
     def scored_rows(self) -> Iterator[sqlite3.Row]:
-        yield from self._db.execute("""SELECT bench, verdict, reason, generation, cache_hit, attempts
+        yield from self._db.execute("""SELECT bench, verdict, reason, generation, cache_hit, attempts,
+            CASE WHEN bench = 'supergpqa' THEN target END AS supergpqa_target
             FROM items WHERE verdict IS NOT NULL ORDER BY ordinal
         """)
 
@@ -237,6 +248,8 @@ class RunStore:
             item["target"] = json.loads(item["target"])
             if item["generation"] is not None:
                 item["generation"] = json.loads(item["generation"])
+            if item.get("judge_generation") is not None:
+                item["judge_generation"] = json.loads(item["judge_generation"])
             item["cache_hit"] = bool(item["cache_hit"])
             yield item
 
@@ -261,7 +274,7 @@ def open_run(home: Path, run_id: str, *, writable: bool = False) -> Iterator[Run
         db.execute("PRAGMA foreign_keys = ON")
         if writable:
             db.execute("PRAGMA synchronous = FULL")
-        if db.execute("PRAGMA user_version").fetchone()[0] not in (1, 2, _SCHEMA_VERSION):
+        if db.execute("PRAGMA user_version").fetchone()[0] not in (1, 2, 3, _SCHEMA_VERSION):
             raise ValueError(f"unsupported checkpoint schema for run {run_id}")
         if not writable:
             db.execute("BEGIN")  # One consistent view while a runner is committing items.

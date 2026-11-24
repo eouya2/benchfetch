@@ -38,7 +38,7 @@ class Generation:
 
 @dataclass(frozen=True, slots=True)
 class Score:
-    verdict: Literal["correct", "incorrect", "invalid"]
+    verdict: Literal["correct", "incorrect", "partial_answer", "not_attempted", "invalid"]
     reason: str
     prediction: str | None = None
 

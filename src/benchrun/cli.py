@@ -19,11 +19,14 @@ from .cache import ResponseCache
 from .config import RunConfig, state_home
 from .domain import BenchmarkPlan
 from .engine import execute, progress_fraction
+from .livecode import fetch_lcb, lcb_catalog, register_lcb
+from .omniscience import validate_judge
 from .planning import build_plan
 from .provider import ProviderError, normalize_base_url
 from .report import summarize
 from .runs import RunStore, create_run, list_runs, open_run, run_lease
 from .serving import BACKENDS, ServingError, resolve_local_model
+from .swe import fetch_swe, register_swe, swe_catalog
 
 _CACHE = "response-cache.sqlite3"
 
@@ -43,6 +46,8 @@ def _show_report(report: dict[str, Any]) -> None:
         print(f"  error: {meta['error']}")
     if report["scoring"] == "regraded":
         print("  Offline re-score (saved results are unchanged)")
+    elif report["scoring"] == "mixed":
+        print("  Offline re-score; AA-Omniscience uses its saved judge decisions")
     for stats in [*report["benchmarks"], report["overall"]]:
         name = stats.get("name", "overall")
         done = progress_fraction(stats["completed"], stats["planned"])
@@ -54,6 +59,12 @@ def _show_report(report: dict[str, Any]) -> None:
         print(f"  {name:20} {done:22} strict={_percent(stats['accuracy_strict'])} "
               f"valid={_percent(stats['accuracy_valid'])} invalid={stats['invalid']} "
               f"cached={stats['cache_hits']}" + (f"  tokens: {counts}" if counts else ""))
+        if (metric := stats.get("omniscience")) is not None:
+            index = metric["index"]
+            print(f"    AA-Omniscience Public index: {index if index is not None else 'n/a'}"
+                  f"  correct={metric['correct']} incorrect={metric['incorrect']}"
+                  f" partial={metric['partial_answer']} abstained={metric['not_attempted']}"
+                  f" invalid={metric['invalid']}")
 
 
 async def _execute_until_stopped(store: RunStore, cache: Path, *, quiet: bool) -> None:
@@ -87,6 +98,14 @@ def _run_inputs(
     names = [name.strip() for group in args.bench for name in group.split(",")]
     if not all(names) or len(set(names)) != len(names):
         raise ValueError("--bench expects nonempty, distinct benchmark names")
+    for name in names:
+        group, sep, _ = name.partition(":")
+        if sep and group in {"swe", "lcb"}:
+            raise ValueError(f"{name} uses the isolated runner; see `benchrun {group} run --help`")
+    has_judged_benchmark = "aa_omniscience_public" in names
+    if not has_judged_benchmark and any((args.judge_base_url, args.judge_model, args.judge_api_key_env,
+                                         args.judge_omit_effort)):
+        raise ValueError("judge options apply only to aa_omniscience_public")
     if args.model_path is not None:
         if args.model is not None or args.api_key_env is not None:
             raise ValueError("--model and --api-key-env apply to --base-url, not --model-path")
@@ -112,7 +131,11 @@ def _run_inputs(
         backend=managed.backend if managed else None,
         model_fingerprint=managed.fingerprint if managed else None,
         startup_timeout=args.startup_timeout,
+        judge_base_url=normalize_base_url(args.judge_base_url) if args.judge_base_url else None,
+        judge_model=args.judge_model, judge_api_key_env=args.judge_api_key_env,
+        judge_send_effort=not args.judge_omit_effort,
     )
+    validate_judge(config, required=validate_credential and has_judged_benchmark)
     if validate_credential:
         config.api_key()
     local_files = {}
@@ -185,7 +208,7 @@ def _size_text(size: int | None) -> str:
 
 
 def _benchmarks(args: argparse.Namespace, home: Path) -> int:
-    entries = catalog(home / "datasets")
+    entries = [*catalog(home / "datasets"), *lcb_catalog(home), *swe_catalog(home)]
     if args.json:
         _show_json(entries)
     else:
@@ -200,6 +223,13 @@ def _benchmarks(args: argparse.Namespace, home: Path) -> int:
 
 def _dataset_fetch(args: argparse.Namespace, home: Path) -> int:
     directory = home / "datasets"
+    group, sep, pack = args.name.partition(":")
+    if sep and group == "lcb":
+        _show_json(fetch_lcb([pack], home))
+        return 0
+    if sep and group == "swe":
+        _show_json(fetch_swe(pack, home))
+        return 0
     entry = next((row for row in catalog(directory) if row["name"] == args.name), None)
     if entry is not None and "-NC-" in entry["license"] and not args.accept_terms:
         raise ValueError(f"{args.name} is {entry['license']}; pass --accept-terms if you agree")
@@ -319,6 +349,8 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--home", metavar="DIR", help="state directory (override BENCHRUN_HOME)")
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     commands = parser.add_subparsers(dest="command", required=True)
+    register_lcb(commands)
+    register_swe(commands)
 
     settings = argparse.ArgumentParser(add_help=False)
     endpoint = settings.add_mutually_exclusive_group(required=True)
@@ -333,6 +365,11 @@ def _parser() -> argparse.ArgumentParser:
     settings.add_argument("--dataset", action="append", default=[], metavar="BENCHMARK=PATH",
                           help="use a local file or directory for a selected benchmark")
     settings.add_argument("--api-key-env", metavar="VAR", help="explicit environment variable for the bearer token")
+    settings.add_argument("--judge-base-url", help="independent grading endpoint for AA-Omniscience Public")
+    settings.add_argument("--judge-model", help="served model ID used for AA grading")
+    settings.add_argument("--judge-api-key-env", metavar="VAR", help="variable containing the judge credential")
+    settings.add_argument("--judge-omit-effort", action="store_true",
+                          help="omit reasoning_effort for graders that reject it (non-reference protocol)")
     settings.add_argument("--samples", type=_nonnegative, default=50, help="items per benchmark; 0 = all (default: 50)")
     settings.add_argument("--sample-seed", type=int, default=42)
     settings.add_argument("--concurrency", type=_positive, default=4)

@@ -36,6 +36,8 @@ def _expected_response(plan: BenchmarkPlan) -> str:
         formats.append("a task-specific final answer")
     if "text" in kinds:
         formats.append("a short exact text answer")
+    if "omniscience" in kinds:
+        formats.append("just the answer, or an explicit abstention if unsure")
     if kinds & {"ifeval", "ifbench"}:
         formats.append("a response satisfying the individual prompt's instructions")
     return "; ".join(formats) or "no responses planned"

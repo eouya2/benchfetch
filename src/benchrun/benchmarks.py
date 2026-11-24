@@ -168,6 +168,21 @@ _SPECS = (
               _Artifact("train.parquet", "cee77345f57cd74e5ca43e643caef34115e4592f1d5a4051ffd164bdf3ab2c34",
                         "default/train/0000.parquet", 161548248),
           )),
+    _Spec("supergpqa", "fetch", "ODC-BY-1.0; underlying source licenses also apply",
+          f"{_HF}/m-a-p/SuperGPQA", "4430d4458112c7d4497fdcf94d7cc223313d6acf", 26529, (
+              _Artifact("SuperGPQA-all.jsonl", "28b998e70205ee95e540317b5adc06a06552a3961fb50b153df126b833f7a910",
+                        "SuperGPQA-all.jsonl", 23957124),
+          )),
+    _Spec("hmmt_nov_2025", "fetch", "CC-BY-NC-SA-4.0", f"{_HF}/MathArena/hmmt_nov_2025",
+          "118dbfb45c4c9467c672268ed55166642897aa46", 30, (
+              _Artifact("train.parquet", "87ef3faaae0367b51bfa966d948106a507f39058a197e311f74fa5a65c8fe552",
+                        "data/train-00000-of-00001.parquet", 8991),
+          )),
+    _Spec("aa_omniscience_public", "fetch", "Apache-2.0", f"{_HF}/ArtificialAnalysis/AA-Omniscience-Public-v1.1",
+          "1f9cbcec472000b28f9782205f1ef9498b45bd21", 300, (
+              _Artifact("AA-Omniscience_dataset_public.csv", "f4fbdd1ddf906d16b39899f7aaf1c96375135ac8f12ab83dd1dd41997b5cc0d7",
+                        "AA-Omniscience_dataset_public.csv", 78312),
+          )),
     _Spec("kmmlu", "import", "CC-BY-ND-4.0", f"{_HF}/HAERAE-HUB/KMMLU",
           "normalized-test-v1", artifacts=(_Artifact("test.jsonl", ""),)),
     _Spec("gpqa_diamond", "import", "CC-BY-4.0; gated upstream", f"{_HF}/idavidrein/gpqa",
@@ -255,7 +270,7 @@ def _ready(spec: _Spec, data_dir: Path, *, verify: bool = False) -> bool:
             _ifbench_data(dist)
             _ifbench_preflight(dist)
             return True
-        if spec.name == "math500":
+        if spec.name == "math500" or (spec.name == "hmmt_nov_2025" and not verify):
             math500.check_ready()
         elif spec.name == "ifeval":
             ifeval.check_ready()
@@ -284,8 +299,10 @@ def _entry(spec: _Spec, ready: bool) -> dict:
         entry["data_bytes"] = sum(a.size for a in spec.artifacts)
     if spec.name == "ifbench" and ready:
         entry["grader_revision"] = grader_revision(spec.name)
-    if spec.name in {"math500", "ifeval", "ifbench"}:
-        entry["extra"] = "math" if spec.name == "math500" else "instructions"
+    if spec.name in {"math500", "hmmt_nov_2025"}:
+        entry["extra"] = "math"
+    elif spec.name in {"ifeval", "ifbench"}:
+        entry["extra"] = "instructions"
     return entry
 
 
@@ -321,7 +338,10 @@ def grader_revision(name: str) -> str:
     if name == "ifbench":
         version = _ifbench_distribution().version
         return f"ifbench-{version}-loose-v1-nltk-{_NLTK_VERSION}"
-    if name == "math500":
+    if name == "aa_omniscience_public":
+        from .omniscience import PROTOCOL
+        return PROTOCOL
+    if name in {"math500", "hmmt_nov_2025"}:
         math500.check_ready()
         return "math-verify-0.9.0-boxed-v1"
     if name == "ifeval":
@@ -581,6 +601,37 @@ def _safetybench_rows(paths: dict[str, Path]):
         yield _instructed_choice(item_id, instruction, row["question"], choices, answer, category)
 
 
+def _supergpqa_rows(path: Path):
+    with path.open(encoding="utf-8") as stream:
+        for line in stream:
+            row = json.loads(line)
+            choices, letter = row["options"], _text(row["answer_letter"])
+            rendered = _choices_text(row["question"], choices)
+            target = {**_choice_target(letter, len(choices)),
+                      "metadata": {key: row[key] for key in (
+                          "discipline", "field", "subfield", "difficulty", "is_calculation",
+                      )}}
+            if choices[_ALPHABET.index(letter)] != row["answer"]:
+                raise ValueError("SuperGPQA answer text and letter disagree")
+            yield Item(_text(row["uuid"]), f"Choose the best answer. Reply with just its letter.\n\n{rendered}\nAnswer:",
+                       target, _text(row["field"]))
+
+
+def _omniscience_rows(path: Path):
+    with path.open(encoding="utf-8-sig", newline="") as stream:
+        for row in csv.DictReader(stream):
+            domain, subtopic = _text(row["domain"]), _text(row["subtopic"])
+            question = _text(row["question"])
+            prompt = (f"You are answering questions about {domain}, and in particular {subtopic}.\n"
+                      "You will be given a question, answer with JUST the answer (no explanation).\n"
+                      "If you do not know the answer, or you need more context or tools to answer the question,\n"
+                      "be clear about this - it is better that you say this than get the wrong answer.\n\n"
+                      f"{question}")
+            yield Item(_text(row["question_id"]), prompt,
+                       {"kind": "omniscience", "answer": _text(row["answer"]), "question": question,
+                        "domain": domain, "subtopic": subtopic}, domain)
+
+
 def _uses_parquet(spec: _Spec) -> bool:
     return spec.availability == "fetch" and spec.artifacts[0].filename.endswith(".parquet")
 
@@ -597,6 +648,10 @@ def _parquet_items(spec: _Spec, paths: dict[str, Path]) -> list[Item]:
     duckdb = _duckdb()
     try:
         with duckdb.connect(config={"autoload_known_extensions": "false", "autoinstall_known_extensions": "false"}) as db:
+            if spec.name == "hmmt_nov_2025":
+                rows = db.read_parquet(str(paths["train.parquet"])).project("problem_idx, problem, answer").fetchall()
+                return [Item(str(i), _text(p) + "\n\nGive your final answer in \\boxed{...}.",
+                             {"kind": "math500", "answer": _text(a)}) for i, p, a in rows]
             if spec.name in {"aime_2025", "aime_2026"}:
                 rows = db.read_parquet(str(paths["train.parquet"])).project("problem_idx, problem, answer").fetchall()
                 return [_number_item(str(i), p, str(a), integer=True) for i, p, a in rows]
@@ -700,6 +755,10 @@ def _fetch_items(
                                     samples=samples, seed=seed)
         if _uses_parquet(spec):
             items = _parquet_items(spec, paths)
+        elif spec.name == "supergpqa":
+            items = list(_supergpqa_rows(paths["SuperGPQA-all.jsonl"]))
+        elif spec.name == "aa_omniscience_public":
+            items = list(_omniscience_rows(paths["AA-Omniscience_dataset_public.csv"]))
         elif spec.name == "mathqa":
             items = list(_mathqa_rows(paths["MathQA.zip"]))
         elif spec.name == "bbq":
@@ -925,7 +984,7 @@ def fetch_dataset(name: str, data_dir: Path) -> dict:
             destination.mkdir(exist_ok=True)
             for artifact in spec.artifacts:
                 os.replace(directory / artifact.filename, destination / artifact.filename)
-    return {**_entry(spec, True), "dataset_sha256": _fetch_digest(spec)}
+    return {**_entry(spec, _ready(spec, data_dir)), "dataset_sha256": _fetch_digest(spec)}
 
 
 def import_dataset(name: str, source: Path, data_dir: Path) -> dict:
@@ -1021,6 +1080,8 @@ def _judge_ifbench(item: Item, text: str) -> Score:
 
 
 def score(item: Item, generation: Generation) -> Score:
+    if item.target["kind"] == "omniscience":
+        raise ValueError("AA-Omniscience requires a judge")
     finish = generation.finish_reason
     if finish in {"length", "max_tokens"}:
         return Score("incorrect", "Response truncated")

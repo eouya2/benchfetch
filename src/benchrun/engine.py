@@ -8,6 +8,7 @@ from contextlib import AsyncExitStack, nullcontext
 from pathlib import Path
 from typing import TextIO
 
+from . import omniscience
 from .benchmarks import grader_revision, score
 from .cache import ResponseCache, credential_scope, response_key
 from .config import RunConfig
@@ -70,6 +71,7 @@ async def _work_bench(
     cache: ResponseCache | None,
     credential: str | None,
     progress: Progress,
+    judge: ChatClient | None,
 ) -> None:
     queued: Iterator[int] = iter(pending)
     progress.show(bench.name, force=True)
@@ -100,7 +102,15 @@ async def _work_bench(
                 if (cache is not None and key is not None and not hit and generation.text.strip()
                         and generation.finish_reason in (None, "stop")):
                     cache.put(key, endpoint_key, config.model, generation)
-            store.save_score(ordinal, score(work.item, generation))
+            if work.item.target["kind"] == "omniscience":
+                if judge is None or not config.judge_model:
+                    raise ValueError("AA-Omniscience requires a configured judge")
+                graded, judge_reply = await omniscience.grade(
+                    work.item, generation, judge, config.judge_model, send_effort=config.judge_send_effort,
+                )
+                store.save_score(ordinal, graded, judge_generation=judge_reply)
+            else:
+                store.save_score(ordinal, score(work.item, generation))
             progress.advance(bench.name)
             # Cached or previously checkpointed replies may have no other await.
             await asyncio.sleep(0)
@@ -183,9 +193,17 @@ async def execute(
                     startup = asyncio.create_task(start_client())
                 return await startup
 
+            judge = None
+            if any(bench.name == omniscience.BENCHMARK for bench in outstanding):
+                omniscience.validate_judge(config, required=True)
+                assert config.judge_base_url is not None
+                judge = await stack.enter_async_context(ChatClient(
+                    config.judge_base_url, api_key=omniscience.judge_api_key(config),
+                    timeout=config.timeout, max_attempts=config.max_attempts,
+                ))
             for bench in outstanding:
                 await _work_bench(store, bench, store.pending(bench.name), config, get_client,
-                                  endpoint_key, request_model, cache, credential, progress)
+                                  endpoint_key, request_model, cache, credential, progress, judge)
         store.set_status("completed")
     except (asyncio.CancelledError, KeyboardInterrupt):
         store.set_status("interrupted")

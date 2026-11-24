@@ -111,3 +111,19 @@ Long-context Multitasks (2024), https://arxiv.org/abs/2412.15204.
 Source: https://huggingface.co/datasets/zai-org/LongBench-v2
 Apache 2.0. The pinned Hugging Face converted Parquet contains the same split
 as the official data.json. The runner sends the full available context.
+
+SuperGPQA (26,529 rows; fetched separately)
+M-A-P Team and Xinrun Du et al., SuperGPQA: Scaling LLM Evaluation across
+285 Graduate Disciplines. Database license: ODC-BY; underlying source rights
+and third-party attribution still apply. See the full source list:
+https://huggingface.co/datasets/m-a-p/SuperGPQA/blob/4430d4458112c7d4497fdcf94d7cc223313d6acf/README.md
+
+MathArena HMMT November 2025 (30 rows; fetched separately)
+HMMT competition problems transcribed and verified by MathArena.
+CC BY-NC-SA 4.0, noncommercial use only.
+https://huggingface.co/datasets/MathArena/hmmt_nov_2025/tree/118dbfb45c4c9467c672268ed55166642897aa46
+
+Artificial Analysis, AA-Omniscience Public v1.1 (300 rows; fetched separately).
+The answer instructions and four-way grading prompt in BenchFetch are from
+the authors' dataset card, licensed under Apache 2.0:
+https://huggingface.co/datasets/ArtificialAnalysis/AA-Omniscience-Public-v1.1/blob/1f9cbcec472000b28f9782205f1ef9498b45bd21/README.md
