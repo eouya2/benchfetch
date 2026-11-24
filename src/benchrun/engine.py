@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import AsyncExitStack, nullcontext
 from pathlib import Path
@@ -47,12 +48,27 @@ class Progress:
         if not force and update == self._last_percent:
             return
         self._last_percent = update
-        line = f"{bench} {progress_fraction(done, total)} | overall {progress_fraction(self._done, self._total)}"
+        current = f"{bench} {progress_fraction(done, total)}"
+        overall = f"overall {progress_fraction(self._done, self._total)}"
         if self._tty:
-            print("\r" + line.ljust(self._width), end="", file=self._stream, flush=True)
+            try:
+                columns = os.get_terminal_size(self._stream.fileno()).columns or 80
+            except (OSError, ValueError):
+                columns = 80
+            # Leave the last column empty so the terminal does not wrap on repaint.
+            space = max(1, columns - 1)
+            label = f"{current} | {overall}" if len(self._counts) > 1 else current
+            if len(label) + 7 > space:
+                label = overall if len(self._counts) > 1 else progress_fraction(done, total)
+            width = min(24, space - len(label) - 3)
+            line = label[:space]
+            if width >= 4:
+                filled = width * self._done // self._total
+                line = f"{line} [{'#' * filled}{'-' * (width - filled)}]"
+            print("\r" + line.ljust(min(self._width, space)), end="", file=self._stream, flush=True)
             self._width = len(line)
         else:
-            print(line, file=self._stream, flush=True)
+            print(f"{current} | {overall}", file=self._stream, flush=True)
 
     def close(self) -> None:
         if self._tty and self._width:

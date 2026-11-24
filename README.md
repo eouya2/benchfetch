@@ -55,7 +55,7 @@ New runs send neither output-limit field by default; the gateway's own limits st
 
 ## Stop and resume
 
-A run gets its ID only after its full plan has been committed. The terminal prints benchmark and overall progress as completed/planned items and a percentage. Ctrl-C stops the current execution; keep the run ID:
+A run gets its ID after its plan is saved. In an interactive terminal, `run` and `resume` show a live bar for the share of planned questions processed, not the share answered correctly. With multiple benchmarks, the bar tracks the whole run. Redirected progress stays plain text; `--quiet` hides it. Ctrl-C stops the current execution; keep the run ID:
 
 ```sh
 benchrun runs list
